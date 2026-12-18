@@ -14,7 +14,7 @@ class SupabaseUnavailable(RuntimeError):
     pass
 
 
-def _request_headers(access_token: str | None = None) -> dict[str, str]:
+def _request_headers() -> dict[str, str]:
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SupabaseUnavailable(
             "Supabase is not configured. Set SUPABASE_URL and SUPABASE_KEY."
@@ -22,18 +22,18 @@ def _request_headers(access_token: str | None = None) -> dict[str, str]:
 
     return {
         "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {access_token or SUPABASE_KEY}",
+        "Authorization": f"Bearer {SUPABASE_KEY}",
         "Accept": "application/json",
     }
 
 
-def _select(table: str, params: dict[str, str], access_token: str | None = None):
+def _select(table: str, params: dict[str, str]):
     url = f"{SUPABASE_URL}/rest/v1/{table}"
     try:
         response = httpx.get(
             url,
             params=params,
-            headers=_request_headers(access_token),
+            headers=_request_headers(),
             timeout=12,
         )
         response.raise_for_status()
@@ -69,27 +69,8 @@ def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * radius * math.asin(math.sqrt(a))
 
 
-def _get_user_id(access_token: str | None) -> str | None:
-    if not access_token:
-        return None
-    try:
-        response = httpx.get(
-            f"{SUPABASE_URL}/auth/v1/user",
-            headers=_request_headers(access_token),
-            timeout=10,
-        )
-        if response.status_code == 401:
-            return None
-        response.raise_for_status()
-        return response.json().get("id")
-    except httpx.HTTPError as error:
-        print("SUPABASE AUTH CHECK ERROR:", repr(error))
-        return None
-
-
 def retrieve_supabase_context(
     message: str,
-    access_token: str | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
 ) -> dict[str, Any]:
@@ -101,7 +82,6 @@ def retrieve_supabase_context(
     query = message.lower()
     city = _extract_city(message)
     context: dict[str, Any] = {}
-    user_id = _get_user_id(access_token)
 
     asks_banks = bool(re.search(r"blood\s*banks?|blood\s*cent(?:er|re)s?", query))
     asks_stock = bool(re.search(
@@ -171,40 +151,12 @@ def retrieve_supabase_context(
         )
 
     if asks_personal:
-        if not user_id:
-            context["personal_data_notice"] = (
-                "The user is not signed in with a valid BloodOra session. "
-                "Ask them to sign in before discussing private account records."
-            )
-        else:
-            context["own_account"] = _select(
-                "accounts",
-                {
-                    "select": "full_name,city,district,state,blood_group",
-                    "user_id": f"eq.{user_id}",
-                    "limit": "1",
-                },
-                access_token,
-            )
-            context["own_donor_profile"] = _select(
-                "donors",
-                {
-                    "select": "blood_group,city,available",
-                    "user_id": f"eq.{user_id}",
-                    "limit": "1",
-                },
-                access_token,
-            )
-            context["own_requests"] = _select(
-                "requests",
-                {
-                    "select": "blood_group,hospital,units,status,created_at,city",
-                    "user_id": f"eq.{user_id}",
-                    "order": "created_at.desc",
-                    "limit": "10",
-                },
-                access_token,
-            )
+        context["personal_data_notice"] = (
+            "Private account, donor, and request records are protected by "
+            "Supabase Row Level Security and are not available to this public "
+            "chat session. Do not guess or reveal personal information. "
+            "Ask the user to sign in and use the relevant BloodOra account page."
+        )
 
     if asks_donor_directory:
         context["donor_privacy_notice"] = (
