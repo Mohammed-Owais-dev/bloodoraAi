@@ -1,3 +1,4 @@
+import os
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,17 +15,23 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# Set FRONTEND_ORIGINS as a comma-separated list in the hosting dashboard.
+# The production website is included by default, along with local development URLs.
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "FRONTEND_ORIGINS",
+        "https://blood-ora.vercel.app,"
+        "http://localhost:5500,http://127.0.0.1:5500,"
+        "http://localhost:5501,http://127.0.0.1:5501,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5500",
-        "http://127.0.0.1:5500",
-        "http://localhost:5501",
-        "http://127.0.0.1:5501",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"]
@@ -53,28 +60,17 @@ def health():
 
 @app.post("/chat")
 def chat(request: ChatRequest):
-
     try:
         message = request.message
         query = message.lower()
 
         nearby_request = any(
             word in query
-            for word in [
-                "near me",
-                "nearby",
-                "nearest",
-                "around me"
-            ]
+            for word in ["near me", "nearby", "nearest", "around me"]
         )
 
-        # Nearby facility search
         if nearby_request:
-
-            if (
-                request.latitude is None
-                or request.longitude is None
-            ):
+            if request.latitude is None or request.longitude is None:
                 return {
                     "reply": (
                         "Please enable location access "
@@ -89,70 +85,43 @@ def chat(request: ChatRequest):
                 radius=10000
             )
 
-            # Filter hospitals
             if "hospital" in query:
                 facilities = [
                     item for item in facilities
                     if item["type"] == "Hospital"
                 ]
-
-            # Filter blood banks
             elif "blood bank" in query:
                 facilities = [
                     item for item in facilities
                     if item["type"] == "Blood Bank"
                 ]
 
-            # No facilities found
             if not facilities:
                 return {
-                    "reply": (
-                        "No matching mapped facilities "
-                        "were found nearby."
-                    ),
+                    "reply": "No matching mapped facilities were found nearby.",
                     "assistant": "BloodOra AI"
                 }
 
-            # Format facility results
             reply = "## Nearby Facilities\n\n"
-
-            for index, item in enumerate(
-                facilities[:15], start=1
-            ):
+            for index, item in enumerate(facilities[:15], start=1):
                 reply += (
                     f"### {index}. {item['name']}\n"
                     f"- Type: {item['type']}\n"
-                    f"- Address: "
-                    f"{item.get('address') or 'Not listed'}\n"
-                    f"- Phone: "
-                    f"{item.get('phone') or 'Not listed'}\n\n"
+                    f"- Address: {item.get('address') or 'Not listed'}\n"
+                    f"- Phone: {item.get('phone') or 'Not listed'}\n\n"
                 )
 
             reply += (
-                "*Source: OpenStreetMap. "
-                "These are mapped locations, "
+                "*Source: OpenStreetMap. These are mapped locations, "
                 "not confirmed live blood stock.*"
             )
+            return {"reply": reply, "assistant": "BloodOra AI"}
 
-            return {
-                "reply": reply,
-                "assistant": "BloodOra AI"
-            }
-
-        # Normal AI chatbot response
-        reply = get_ai_response(
-            message,
-            request.history
-        )
-
-        return {
-            "reply": reply,
-            "assistant": "BloodOra AI"
-        }
+        reply = get_ai_response(message, request.history)
+        return {"reply": reply, "assistant": "BloodOra AI"}
 
     except APIError as error:
         print("GROQ API ERROR:", repr(error))
-
         raise HTTPException(
             status_code=502,
             detail="The AI service is temporarily unavailable."
@@ -160,7 +129,6 @@ def chat(request: ChatRequest):
 
     except Exception as error:
         print("GENERAL CHAT ERROR:", repr(error))
-
         raise HTTPException(
             status_code=500,
             detail="Something went wrong. Please try again."
