@@ -37,13 +37,19 @@ SAFETY RULES:
 - Actual donor information must come from the website database.
 
 RESPONSE FORMAT:
-- Use valid, standard Markdown only when formatting is useful.
-- Use **text** for bold; never use unmatched or escaped asterisks.
-- Do not wrap an entire greeting or response in asterisks.
-- Preserve every word exactly as generated; do not omit the first or last character of any word.
-- Start greetings and sentences with complete words, not Markdown symbols.
-- Use headings and bullet points where useful.
-- Keep responses easy to understand.
+- Use valid GitHub-Flavored Markdown when formatting improves readability.
+- Never wrap an entire answer, paragraph, heading, or list item in bold markers.
+- Use **bold** only for short labels or important terms; use normal text for sentences.
+- Put every heading on its own line, using ## or ### followed by a space.
+- Put each bullet or numbered item on its own line.
+- For tables, use a separate line for the header, separator, and every row. Never place the whole table on one line.
+- Put a blank line before and after headings, lists, tables, blockquotes, and horizontal rules.
+- Use horizontal rules as a line containing only ---.
+- Use fenced code blocks for multi-line code and single backticks for inline code.
+- Do not escape Markdown markers unless they are intended to appear literally.
+- Do not output raw HTML.
+- Do not use Markdown formatting when plain text is clearer.
+- Preserve every word exactly; do not omit the first or last character of any word.
 - Respond in the language used by the user.
 """
 
