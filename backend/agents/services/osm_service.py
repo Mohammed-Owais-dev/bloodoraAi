@@ -1,21 +1,46 @@
-
 import httpx
 
-OVERPASS_URL = "https://ovp.dresel.systems/api-as/interpreter"
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+USER_AGENT = "BloodOraAI/1.1"
 
 
-def find_nearby_facilities(latitude, longitude, radius=10000):
+def geocode_place(place):
+    """Resolve a city/area name to latitude and longitude using Nominatim."""
+    try:
+        response = httpx.get(
+            NOMINATIM_URL,
+            params={
+                "q": place,
+                "format": "jsonv2",
+                "limit": 1,
+                "countrycodes": "in"
+            },
+            headers={"User-Agent": USER_AGENT},
+            timeout=15
+        )
+        response.raise_for_status()
+        results = response.json()
 
+        if not results:
+            return None
+
+        return float(results[0]["lat"]), float(results[0]["lon"])
+
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        print("GEOCODING ERROR:", repr(error))
+        raise RuntimeError("Unable to look up the requested location.") from error
+
+
+def find_nearby_facilities(latitude, longitude, radius=15000):
     query = f"""
-    [out:json][timeout:25];
-
+    [out:json][timeout:30];
     (
-        nwr(around:{radius},{latitude},{longitude})["amenity"="hospital"];
-        nwr(around:{radius},{latitude},{longitude})["healthcare"="hospital"];
-        nwr(around:{radius},{latitude},{longitude})["healthcare"="blood_bank"];
-        nwr(around:{radius},{latitude},{longitude})["amenity"="blood_bank"];
+      nwr(around:{radius},{latitude},{longitude})["amenity"="hospital"];
+      nwr(around:{radius},{latitude},{longitude})["healthcare"="hospital"];
+      nwr(around:{radius},{latitude},{longitude})["healthcare"="blood_bank"];
+      nwr(around:{radius},{latitude},{longitude})["amenity"="blood_bank"];
     );
-
     out center tags;
     """
 
@@ -23,94 +48,66 @@ def find_nearby_facilities(latitude, longitude, radius=10000):
         response = httpx.post(
             OVERPASS_URL,
             data={"data": query},
-            headers={"User-Agent": "LifeLinkAI/1.0"},
+            headers={"User-Agent": USER_AGENT},
             timeout=45
         )
-
-        print("Status:", response.status_code)
-        print("Content type:", response.headers.get("content-type"))
-
         response.raise_for_status()
 
-        content_type = response.headers.get("content-type", "")
-
-        if "application/json" not in content_type:
-            print("Unexpected server response:")
-            print(response.text[:2000])
-
-            raise RuntimeError(
-                "Overpass did not return JSON data."
-            )
-
         data = response.json()
-
         facilities = []
         seen_facilities = set()
 
         for element in data.get("elements", []):
-
-            # Get facility tags
             tags = element.get("tags", {})
-
-            # Get coordinates
             coordinates = element.get("center", element)
 
             lat = coordinates.get("lat")
             lon = coordinates.get("lon")
-
             if lat is None or lon is None:
                 continue
 
-            # Get facility name
-            name = tags.get("name")
-
-            # Skip unnamed facilities
+            name = tags.get("name") or tags.get("name:en")
             if not name:
                 continue
 
-            # Remove duplicate coordinates
-            facility_key = (round(lat, 5), round(lon, 5))
-
+            # Use the OSM element identity to avoid dropping nearby facilities
+            # that happen to share rounded coordinates.
+            facility_key = (element.get("type"), element.get("id"))
             if facility_key in seen_facilities:
                 continue
-
             seen_facilities.add(facility_key)
 
-            # Identify facility type
-            facility_type = (
-                "Blood Bank"
-                if (
-                    tags.get("healthcare") == "blood_bank"
-                    or tags.get("amenity") == "blood_bank"
-                )
-                else "Hospital"
+            is_blood_bank = (
+                tags.get("healthcare") == "blood_bank"
+                or tags.get("amenity") == "blood_bank"
             )
 
-            # Create facility dictionary
-            facility = {
+            address_parts = [
+                tags.get("addr:housenumber"),
+                tags.get("addr:street"),
+                tags.get("addr:suburb"),
+                tags.get("addr:city")
+            ]
+            address = ", ".join(part for part in address_parts if part)
+
+            facilities.append({
                 "name": name,
-                "type": facility_type,
+                "type": "Blood Bank" if is_blood_bank else "Hospital",
                 "latitude": lat,
                 "longitude": lon,
-                "phone": tags.get("phone"),
-                "address": (
-                    tags.get("addr:full")
-                    or tags.get("addr:street")
-                ),
+                "phone": tags.get("phone") or tags.get("contact:phone"),
+                "address": address or tags.get("addr:full"),
                 "source": "OpenStreetMap"
-            }
-
-            facilities.append(facility)
+            })
 
         print("Total facilities found:", len(facilities))
-
         return facilities
 
     except httpx.HTTPStatusError as error:
-        print("HTTP error:", error.response.status_code)
+        print("OVERPASS HTTP ERROR:", error.response.status_code)
         print(error.response.text[:1000])
         raise
 
     except httpx.RequestError as error:
-        print("Network error:", error)
+        print("OVERPASS NETWORK ERROR:", repr(error))
         raise
