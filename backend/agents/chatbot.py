@@ -37,6 +37,11 @@ SAFETY RULES:
 - Actual donor information must come from the website database.
 
 RESPONSE FORMAT:
+- Use valid, standard Markdown only when formatting is useful.
+- Use **text** for bold; never use unmatched or escaped asterisks.
+- Do not wrap an entire greeting or response in asterisks.
+- Preserve every word exactly as generated; do not omit the first or last character of any word.
+- Start greetings and sentences with complete words, not Markdown symbols.
 - Use headings and bullet points where useful.
 - Keep responses easy to understand.
 - Respond in the language used by the user.
