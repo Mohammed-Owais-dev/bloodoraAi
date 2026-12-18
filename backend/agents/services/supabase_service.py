@@ -133,21 +133,21 @@ def retrieve_supabase_context(
         }
         if city:
             stock_params["blood_banks.city"] = f"ilike.*{city}*"
-        group_match = re.search(r"\b(AB[+-]|A[+-]|B[+-]|O[+-])\b", message, re.I)
+        group_match = re.search(r"(?<![A-Z0-9])(AB[+-]|A[+-]|B[+-]|O[+-])(?![A-Z0-9])", message, re.I)
         if group_match:
             stock_params["blood_group"] = f"eq.{group_match.group(1).upper()}"
         context["available_stock"] = _select("inventory", stock_params)
 
     if asks_camps:
-        context["upcoming_camps"] = _select(
-            "camps",
-            {
-                "select": "title,organizer,venue,city,camp_date,lat,lng",
-                "camp_date": f"gte.{date.today().isoformat()}",
-                "order": "camp_date.asc",
-                "limit": "20",
-            },
-        )
+        camp_params = {
+            "select": "title,organizer,venue,city,camp_date,lat,lng",
+            "camp_date": f"gte.{date.today().isoformat()}",
+            "order": "camp_date.asc",
+            "limit": "20",
+        }
+        if city:
+            camp_params["city"] = f"ilike.*{city}*"
+        context["upcoming_camps"] = _select("camps", camp_params)
 
     if asks_personal:
         context["personal_data_notice"] = (
