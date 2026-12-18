@@ -75,9 +75,8 @@ def retrieve_supabase_context(
     longitude: float | None = None,
 ) -> dict[str, Any]:
     """
-    Retrieve only the relevant BloodOra records. Public records use RLS;
-    personal records are queried with the caller's verified access token.
-    Donor directory data is intentionally never exposed.
+    Retrieve relevant public BloodOra records under Supabase RLS.
+    Private account and donor records are intentionally never exposed.
     """
     query = message.lower()
     city = _extract_city(message)
