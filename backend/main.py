@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from groq import APIError
@@ -33,7 +33,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization"]
+    allow_headers=["Content-Type"]
 )
 
 
@@ -58,19 +58,11 @@ def health():
 
 
 @app.post("/chat")
-def chat(
-    request: ChatRequest,
-    authorization: str | None = Header(default=None)
-):
+def chat(request: ChatRequest):
     try:
-        access_token = None
-        if authorization and authorization.lower().startswith("bearer "):
-            access_token = authorization.split(" ", 1)[1].strip()
-
-        # Fetch relevant, current records from Supabase before every AI answer.
+        # Retrieve relevant public BloodOra records before generating every answer.
         database_context = retrieve_supabase_context(
             message=request.message,
-            access_token=access_token,
             latitude=request.latitude,
             longitude=request.longitude,
         )
