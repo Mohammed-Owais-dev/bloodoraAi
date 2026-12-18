@@ -1,4 +1,5 @@
 import os
+import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,17 +7,15 @@ from pydantic import BaseModel, Field
 from groq import APIError
 
 from agents.chatbot import get_ai_response
-from agents.services.osm_service import find_nearby_facilities
+from agents.services.osm_service import find_nearby_facilities, geocode_place
 
 
 app = FastAPI(
     title="BloodOra AI",
     description="AI assistant for blood donation services",
-    version="1.0.0"
+    version="1.1.0"
 )
 
-# Set FRONTEND_ORIGINS as a comma-separated list in the hosting dashboard.
-# The production website is included by default, along with local development URLs.
 allowed_origins = [
     origin.strip()
     for origin in os.getenv(
@@ -45,6 +44,43 @@ class ChatRequest(BaseModel):
     longitude: float | None = None
 
 
+def get_facility_search_intent(message: str):
+    """Return the requested facility type and an explicitly named place."""
+    query = message.lower()
+
+    asks_for_facilities = bool(re.search(
+        r"\b(blood\s*banks?|hospitals?|blood\s*cent(?:er|re)s?|"
+        r"clinics?|medical\s*cent(?:er|re)s?)\b",
+        query
+    ))
+    if not asks_for_facilities:
+        return None, None
+
+    asks_blood_bank = bool(re.search(r"\bblood\s*banks?\b", query))
+    asks_hospital = bool(re.search(r"\bhospitals?\b", query))
+
+    if asks_blood_bank and not asks_hospital:
+        facility_type = "Blood Bank"
+    elif asks_hospital and not asks_blood_bank:
+        facility_type = "Hospital"
+    else:
+        facility_type = None
+
+    place_match = re.search(
+        r"\b(?:near|around|in)\s+(?:the\s+)?"
+        r"([a-zA-Z][a-zA-Z\s,.-]{1,79}?)"
+        r"\s*[?.!]*$",
+        message.strip(),
+        re.IGNORECASE
+    )
+    place = place_match.group(1).strip(" ,.-") if place_match else None
+
+    if place and place.lower() in {"me", "here", "my location"}:
+        place = None
+
+    return facility_type, place
+
+
 @app.get("/")
 def home():
     return {
@@ -61,48 +97,59 @@ def health():
 @app.post("/chat")
 def chat(request: ChatRequest):
     try:
-        message = request.message
-        query = message.lower()
+        facility_type, place = get_facility_search_intent(request.message)
 
-        nearby_request = any(
-            word in query
-            for word in ["near me", "nearby", "nearest", "around me"]
-        )
-
-        if nearby_request:
-            if request.latitude is None or request.longitude is None:
+        if facility_type is not None or place is not None:
+            if place:
+                coordinates = geocode_place(place)
+                if not coordinates:
+                    return {
+                        "reply": (
+                            f"I couldn't identify the location '{place}'. "
+                            "Please check the spelling or share a nearby city."
+                        ),
+                        "assistant": "BloodOra AI"
+                    }
+                latitude, longitude = coordinates
+                location_label = place
+            elif request.latitude is not None and request.longitude is not None:
+                latitude = request.latitude
+                longitude = request.longitude
+                location_label = "your current location"
+            else:
                 return {
                     "reply": (
-                        "Please enable location access "
-                        "to find nearby facilities."
+                        "Please mention a city or area, such as "
+                        "'blood banks near Vijayawada', or enable location "
+                        "access to search near you."
                     ),
                     "assistant": "BloodOra AI"
                 }
 
             facilities = find_nearby_facilities(
-                request.latitude,
-                request.longitude,
-                radius=10000
+                latitude,
+                longitude,
+                radius=15000
             )
 
-            if "hospital" in query:
+            if facility_type:
                 facilities = [
                     item for item in facilities
-                    if item["type"] == "Hospital"
-                ]
-            elif "blood bank" in query:
-                facilities = [
-                    item for item in facilities
-                    if item["type"] == "Blood Bank"
+                    if item.get("type") == facility_type
                 ]
 
             if not facilities:
+                requested = facility_type.lower() if facility_type else "matching"
                 return {
-                    "reply": "No matching mapped facilities were found nearby.",
+                    "reply": (
+                        f"I couldn't find any mapped {requested} facilities "
+                        f"near {location_label}. Try a nearby area or a "
+                        "broader search. OpenStreetMap coverage may be incomplete."
+                    ),
                     "assistant": "BloodOra AI"
                 }
 
-            reply = "## Nearby Facilities\n\n"
+            reply = f"## Facilities near {location_label.title()}\n\n"
             for index, item in enumerate(facilities[:15], start=1):
                 reply += (
                     f"### {index}. {item['name']}\n"
@@ -113,11 +160,12 @@ def chat(request: ChatRequest):
 
             reply += (
                 "*Source: OpenStreetMap. These are mapped locations, "
-                "not confirmed live blood stock.*"
+                "not confirmed live blood stock. Please call the facility "
+                "to confirm services and availability.*"
             )
             return {"reply": reply, "assistant": "BloodOra AI"}
 
-        reply = get_ai_response(message, request.history)
+        reply = get_ai_response(request.message, request.history)
         return {"reply": reply, "assistant": "BloodOra AI"}
 
     except APIError as error:
